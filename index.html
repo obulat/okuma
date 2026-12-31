@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#143d57" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Okuma Günlüğü" />
+  <title>Okuma Günlüğü — Turkish Reading Journal</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icon.svg" alt="" class="brand-icon" width="28" height="28" />
+        <div>
+          <h1 class="brand-title">Okuma Günlüğü</h1>
+          <div id="sync-badge" class="brand-sub">TinyASR offline · Audio stays on phone</div>
+        </div>
+      </div>
+      <span id="due-pill" class="due-pill hidden" role="button" tabindex="0">0 due</span>
+    </header>
+
+    <!-- Main scrollable view area -->
+    <main class="main">
+      <!-- TAB 1: RECORD / SESSION -->
+      <section id="view-record" class="view active" aria-label="New reading session">
+        <!-- Mode switcher -->
+        <div class="segmented" role="tablist" aria-label="Session mode">
+          <button id="mode-audio-btn" class="seg-btn active" role="tab" aria-selected="true">Audio &amp; Stopwatch</button>
+          <button id="mode-untimed-btn" class="seg-btn" role="tab" aria-selected="false">Untimed Practice</button>
+        </div>
+
+        <!-- Title + quick attempt metadata -->
+        <div class="card">
+          <div class="field">
+            <label for="input-title">Story or worksheet</label>
+            <input id="input-title" type="text" placeholder="e.g. Minik Kedi, Yeşil Işık" autocomplete="off" />
+          </div>
+          <div class="row-2">
+            <div class="field">
+              <label>Attempt</label>
+              <div class="pill-group" id="grp-attempt">
+                <button type="button" class="pill active" data-val="first">First</button>
+                <button type="button" class="pill" data-val="reread">Reread</button>
+                <button type="button" class="pill" data-val="unknown">Other</button>
+              </div>
+            </div>
+            <div class="field" id="field-title-read">
+              <label>Title read?</label>
+              <div class="pill-group" id="grp-title-read">
+                <button type="button" class="pill active" data-val="no">No</button>
+                <button type="button" class="pill" data-val="yes">Yes</button>
+                <button type="button" class="pill" data-val="unknown">?</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- AUDIO + HIDDEN STOPWATCH FLOW -->
+        <div id="audio-flow" class="stack">
+          <!-- Page photo / text context -->
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Page text <span class="muted">(optional — enables word-by-word diff)</span></span>
+              <span id="text-counts" class="count-chip hidden">0w · 0 syl</span>
+            </div>
+            <details id="details-text" class="text-disclosure" style="margin-top:0">
+              <summary>Paste / type Turkish passage text (recommended for offline TinyASR diff)</summary>
+              <textarea id="input-passage" rows="4" placeholder="Paste the exact printed Turkish passage here (counted &amp; aligned locally, discarded on save — never stored in diary)..."></textarea>
+            </details>
+            <div class="photo-row" style="margin-top:10px">
+              <label class="btn btn-soft photo-btn">
+                <input id="input-photo" type="file" accept="image/*" capture="environment" class="sr-only" />
+                📷 Page photo (optional, for Gemini OCR)
+              </label>
+              <button type="button" id="btn-clear-photo" class="btn btn-ghost hidden">Remove</button>
+            </div>
+            <div id="photo-preview-wrap" class="photo-preview hidden">
+              <img id="photo-preview" alt="Captured Turkish story page" />
+            </div>
+          </div>
+
+          <!-- Calm Recorder & Hidden Stopwatch -->
+          <div class="card recorder-card" id="recorder-card">
+            <div class="recorder-status-row">
+              <div class="status-indicator">
+                <span id="rec-dot" class="rec-dot"></span>
+                <span id="rec-status-text">Ready — stopwatch stays hidden while reading</span>
+              </div>
+              <button type="button" id="btn-toggle-clock" class="clock-toggle" aria-pressed="false" title="Show or hide elapsed time">
+                👁 <span id="clock-display">Hidden</span>
+              </button>
+            </div>
+
+            <!-- Main Start / Stop action -->
+            <div class="recorder-actions">
+              <button type="button" id="btn-start-audio" class="btn-primary-circle">
+                <span class="circle-icon">🎙</span>
+                <span class="circle-label">Start Reading</span>
+              </button>
+              <button type="button" id="btn-stop" class="btn-stop-circle hidden">
+                <span class="circle-icon">■</span>
+                <span class="circle-label">Done Reading</span>
+              </button>
+            </div>
+
+            <div id="time-only-row" class="center-row">
+              <button type="button" id="btn-start-timer-only" class="btn-link">
+                ⏱ Time only (no audio recording)
+              </button>
+            </div>
+
+            <!-- Silent live tap counters (visible while active) -->
+            <div id="live-cues" class="live-cues hidden">
+              <div class="live-cues-label">Silent parent taps (logged with timestamps)</div>
+              <div class="cue-grid">
+                <button type="button" class="cue-btn" data-cue="prompt">
+                  <span class="cue-count" id="cnt-prompt">0</span>
+                  <span class="cue-name">+ Prompt</span>
+                </button>
+                <button type="button" class="cue-btn" data-cue="self">
+                  <span class="cue-count" id="cnt-self">0</span>
+                  <span class="cue-name">+ Self-correct</span>
+                </button>
+                <button type="button" class="cue-btn" data-cue="tricky">
+                  <span class="cue-count" id="cnt-tricky">0</span>
+                  <span class="cue-name">+ Tricky spot</span>
+                </button>
+              </div>
+              <div id="cue-log" class="cue-log"></div>
+            </div>
+          </div>
+
+          <!-- Post-recording playback + On-Device TinyASR & Optional Gemini analysis -->
+          <div id="post-record" class="card stack hidden">
+            <div class="card-head">
+              <span class="card-title">Captured session</span>
+              <div class="inline-time">
+                <label for="input-seconds" class="muted">Seconds:</label>
+                <input id="input-seconds" type="number" min="1" step="1" class="num-input" />
+              </div>
+            </div>
+
+            <div id="audio-player-wrap" class="stack-sm hidden">
+              <audio id="audio-player" controls playsinline class="audio-player"></audio>
+              <div class="btn-row">
+                <button type="button" id="btn-download-audio" class="btn btn-soft">⬇ Save audio</button>
+                <button type="button" id="btn-discard-audio" class="btn btn-ghost">🗑 Discard audio</button>
+              </div>
+            </div>
+
+            <div id="analyze-bar" class="stack-sm">
+              <button type="button" id="btn-analyze-local" class="btn btn-accent">
+                🔒 Transcribe &amp; Analyze On-Device (TinyASR · Offline)
+              </button>
+              <div id="tinyasr-progress-wrap" class="progress-wrap hidden">
+                <progress id="tinyasr-progress" value="0" max="1"></progress>
+                <span id="tinyasr-progress-label" class="muted"></span>
+              </div>
+              <button type="button" id="btn-analyze" class="btn btn-soft" style="width:100%">
+                ✨ Optional: Deeper Audio + Photo Analysis (Gemini BYOK)
+              </button>
+              <div id="analyze-status" class="status-note hidden"></div>
+            </div>
+
+            <!-- Analysis Result Card -->
+            <div id="analysis-card" class="analysis-box hidden">
+              <div class="analysis-metrics" id="analysis-metrics"></div>
+              <div id="analysis-notes" class="analysis-notes"></div>
+              <div id="analysis-transcript" class="transcript-box hidden"></div>
+              <div id="analysis-sections" class="stack-sm"></div>
+            </div>
+
+            <!-- Editable journal fields before saving -->
+            <div class="field">
+              <label for="input-audio-notes">Parent note (optional)</label>
+              <textarea id="input-audio-notes" rows="2" placeholder="How did it feel? Any tricky words or wins?"></textarea>
+            </div>
+            <div class="field">
+              <label for="input-audio-patterns">Patterns for spaced review <span class="muted">(comma-separated, e.g. -yemiyordu, -acaklar)</span></label>
+              <input id="input-audio-patterns" type="text" placeholder="-yemiyordu" />
+            </div>
+
+            <div class="btn-row">
+              <button type="button" id="btn-save-audio-session" class="btn btn-primary grow">Save to Journal</button>
+              <button type="button" id="btn-reset-session" class="btn btn-ghost">Reset</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- UNTIMED PRACTICE FLOW -->
+        <div id="untimed-flow" class="card stack hidden">
+          <div class="field">
+            <label for="u-did">What we practiced</label>
+            <input id="u-did" type="text" placeholder="e.g. Bottom half (yürümüyordu vs yürüyemiyordu), 2 pairs + book" />
+          </div>
+          <div class="field">
+            <label for="u-skipped">Skipped (already secure or stopped early)</label>
+            <input id="u-skipped" type="text" placeholder="e.g. Top half (past tense already secure)" />
+          </div>
+          <div class="field">
+            <label for="u-energy">Energy &amp; engagement</label>
+            <div class="pill-group" id="grp-energy">
+              <button type="button" class="pill" data-val="eager">Eager</button>
+              <button type="button" class="pill active" data-val="calm">Calm</button>
+              <button type="button" class="pill" data-val="hesitant">Hesitant</button>
+              <button type="button" class="pill" data-val="tired — stopped early">Tired</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="u-hesitations">Tricky words / hesitations <span class="muted">(comma-separated)</span></label>
+            <input id="u-hesitations" type="text" placeholder="e.g. yürüyemiyordu, denizdeydi" />
+          </div>
+          <div class="field">
+            <label for="u-comp">Comprehension</label>
+            <input id="u-comp" type="text" placeholder="e.g. Got inability vs non-occurrence right away" />
+          </div>
+          <div class="field">
+            <label for="u-patterns">Patterns to review in 2d &amp; 7d <span class="muted">(comma-separated)</span></label>
+            <input id="u-patterns" type="text" placeholder="e.g. -yemiyordu" />
+          </div>
+          <div class="field">
+            <label for="u-notes">Notes</label>
+            <textarea id="u-notes" rows="2" placeholder="Anything worth remembering for tomorrow's worksheet..."></textarea>
+          </div>
+          <button type="button" id="btn-save-untimed" class="btn btn-primary">Save Practice Session</button>
+        </div>
+      </section>
+
+      <!-- TAB 2: JOURNAL & SPACED REVIEWS -->
+      <section id="view-journal" class="view" aria-label="Reading journal">
+        <!-- Spaced review queue -->
+        <div class="card stack-sm" id="review-card">
+          <div class="card-head">
+            <span class="card-title">Spaced review queue</span>
+            <span class="muted" id="review-summary"></span>
+          </div>
+          <div id="review-list" class="stack-sm"></div>
+        </div>
+
+        <!-- Export / Sync actions -->
+        <div class="card stack-sm">
+          <div class="card-head">
+            <span class="card-title">Sync with Claude Code / Diary</span>
+          </div>
+          <div class="btn-row wrap">
+            <button type="button" id="btn-copy-json" class="btn btn-soft">📋 Copy progress.py JSON</button>
+            <button type="button" id="btn-copy-md" class="btn btn-soft">📝 Copy Markdown</button>
+            <button type="button" id="btn-push-github" class="btn btn-primary hidden">☁️ Push to GitHub</button>
+          </div>
+          <div id="sync-status" class="status-note hidden"></div>
+        </div>
+
+        <!-- Session history -->
+        <div id="journal-list" class="stack"></div>
+      </section>
+
+      <!-- TAB 3: SETTINGS -->
+      <section id="view-settings" class="view" aria-label="Settings">
+        <div class="card stack">
+          <div class="card-head">
+            <span class="card-title">On-Device Turkish Speech Model (TinyASR)</span>
+            <span id="tinyasr-cache-badge" class="count-chip">Checking…</span>
+          </div>
+          <p class="help-text">
+            Default offline engine powered by Telegram's open-source <strong>TinyASR</strong> (Apache-2.0) running in WebAssembly. Uses the <code>tr-az</code> pack pinned to Turkish (<code>tr</code>) + Silero VAD (~33 MB one-time download, cached locally). <strong>Zero audio ever leaves your phone.</strong>
+          </p>
+          <div id="settings-dl-wrap" class="progress-wrap hidden">
+            <progress id="settings-dl-progress" value="0" max="1"></progress>
+            <span id="settings-dl-label" class="muted"></span>
+          </div>
+          <div class="btn-row wrap">
+            <button type="button" id="btn-preload-tinyasr" class="btn btn-accent grow">⬇ Download Turkish Model (~33 MB)</button>
+            <button type="button" id="btn-clear-tinyasr" class="btn btn-ghost">🗑 Clear Cache</button>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <div class="card-head">
+            <span class="card-title">Optional: Gemini Audio &amp; Photo Analysis (BYOK)</span>
+          </div>
+          <p class="help-text">
+            Only needed if you want page-photo OCR or cloud acoustic prosody coaching. Your API key stays <strong>only in this phone's browser storage</strong>.
+          </p>
+          <div class="field">
+            <label for="set-gemini-key">Gemini API Key</label>
+            <input id="set-gemini-key" type="password" placeholder="AIza..." autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="set-gemini-model">Model</label>
+            <select id="set-gemini-model">
+              <option value="gemini-2.5-flash">gemini-2.5-flash (fast, great audio)</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro (deepest nuance)</option>
+            </select>
+          </div>
+          <label class="checkbox-row">
+            <input id="set-auto-discard" type="checkbox" checked />
+            <span>Auto-discard raw audio from memory right after saving entry</span>
+          </label>
+        </div>
+
+        <div class="card stack">
+          <div class="card-head">
+            <span class="card-title">Optional: Private GitHub Diary Sync</span>
+          </div>
+          <p class="help-text">
+            Push new entries directly to <code>Turkish_Reading_Diary.md</code> in a <strong>private</strong> GitHub repo using a fine-grained token scoped solely to that repo's Contents (Read &amp; Write).
+          </p>
+          <div class="field">
+            <label for="set-gh-repo">Repository (owner/repo)</label>
+            <input id="set-gh-repo" type="text" placeholder="username/turkish-reading-diary" autocomplete="off" />
+          </div>
+          <div class="row-2">
+            <div class="field">
+              <label for="set-gh-branch">Branch</label>
+              <input id="set-gh-branch" type="text" value="main" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="set-gh-path">Diary file path</label>
+              <input id="set-gh-path" type="text" value="Turkish_Reading_Diary.md" autocomplete="off" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="set-gh-token">Fine-grained GitHub Token</label>
+            <input id="set-gh-token" type="password" placeholder="github_pat_..." autocomplete="off" />
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btn-save-settings" class="btn btn-primary grow">Save Settings</button>
+            <button type="button" id="btn-pull-github" class="btn btn-soft">⬇ Pull Diary</button>
+          </div>
+          <div id="settings-status" class="status-note hidden"></div>
+        </div>
+
+        <div class="card stack-sm">
+          <div class="card-head">
+            <span class="card-title">Local Data &amp; Privacy</span>
+          </div>
+          <div class="btn-row wrap">
+            <button type="button" id="btn-export-backup" class="btn btn-soft">⬇ Backup JSON</button>
+            <button type="button" id="btn-wipe-keys" class="btn btn-ghost">Clear API Keys</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Sticky mobile bottom navigation -->
+    <nav class="bottom-nav" aria-label="Main navigation">
+      <button type="button" class="nav-btn active" data-view="record">
+        <span class="nav-ico">🎙</span>
+        <span>Read</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="journal">
+        <span class="nav-ico">📖</span>
+        <span>Journal</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="settings">
+        <span class="nav-ico">⚙️</span>
+        <span>Settings</span>
+      </button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./tinyasr-engine.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

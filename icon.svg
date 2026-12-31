@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#143d57"/>
+  <!-- Open book pages -->
+  <path d="M104 166 C160 150, 212 158, 256 184 C300 158, 352 150, 408 166 L408 358 C352 342, 300 350, 256 376 C212 350, 160 342, 104 358 Z" fill="#fafaf7"/>
+  <line x1="256" y1="184" x2="256" y2="376" stroke="#c8d8dc" stroke-width="6"/>
+  <!-- Green root + blue/red syllable lines on left page -->
+  <rect x="134" y="216" width="44" height="14" rx="7" fill="#1b6e4b"/>
+  <rect x="184" y="216" width="24" height="14" rx="7" fill="#0d3b78"/>
+  <rect x="214" y="216" width="20" height="14" rx="7" fill="#d9383a"/>
+  <rect x="134" y="252" width="44" height="14" rx="7" fill="#1b6e4b"/>
+  <rect x="184" y="252" width="38" height="14" rx="7" fill="#0d3b78"/>
+  <rect x="134" y="288" width="44" height="14" rx="7" fill="#1b6e4b"/>
+  <rect x="184" y="288" width="20" height="14" rx="7" fill="#d9383a"/>
+  <rect x="210" y="288" width="24" height="14" rx="7" fill="#0d3b78"/>
+  <!-- Subtle sound wave + mic dot on right page -->
+  <circle cx="332" cy="264" r="44" fill="#1b6e4b" opacity="0.14"/>
+  <rect x="319" y="232" width="26" height="44" rx="13" fill="#1b6e4b"/>
+  <path d="M304 264 A28 28 0 0 0 360 264" fill="none" stroke="#1b6e4b" stroke-width="7" stroke-linecap="round"/>
+  <line x1="332" y1="292" x2="332" y2="310" stroke="#1b6e4b" stroke-width="7" stroke-linecap="round"/>
+  <line x1="316" y1="310" x2="348" y2="310" stroke="#1b6e4b" stroke-width="7" stroke-linecap="round"/>
+</svg>

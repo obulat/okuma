@@ -111,10 +111,14 @@
               </button>
             </div>
 
-            <div id="time-only-row" class="center-row">
+            <div id="time-only-row" class="center-row" style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap">
               <button type="button" id="btn-start-timer-only" class="btn-link">
-                ⏱ Time only (no audio recording)
+                ⏱ Time only (no audio)
               </button>
+              <label class="btn-link" style="display:inline-flex;align-items:center;cursor:pointer">
+                <input id="input-audio-file" type="file" accept="audio/*,.m4a,.mp4,.webm,.wav,.ogg,.mp3" class="sr-only" />
+                📂 Load audio file
+              </label>
             </div>
 
             <!-- Silent live tap counters (visible while active) -->
@@ -172,6 +176,7 @@
 
             <!-- Analysis Result Card -->
             <div id="analysis-card" class="analysis-box hidden">
+              <div id="analysis-warning" class="status-note error hidden"></div>
               <div class="analysis-metrics" id="analysis-metrics"></div>
               <div id="analysis-notes" class="analysis-notes"></div>
               <div id="analysis-transcript" class="transcript-box hidden"></div>

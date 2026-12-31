@@ -542,7 +542,16 @@
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Request raw audio without browser noise suppression / echo cancellation,
+      // which otherwise aggressively gates soft child voices between pauses.
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
       state.mediaStream = stream;
       state.audioChunks = [];
       const mime = pickAudioMime();
@@ -569,6 +578,42 @@
   });
 
   $('btn-start-timer-only').addEventListener('click', () => startSession(true));
+
+  $('input-audio-file').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (state.recording) $('btn-stop').click();
+    state.timerOnly = false;
+    state.analysis = null;
+    state.extractedText = '';
+    resetCues();
+
+    state.audioBlob = file;
+    state.audioMime = file.type || 'audio/mp4';
+    if (state.audioUrl) URL.revokeObjectURL(state.audioUrl);
+    state.audioUrl = URL.createObjectURL(file);
+    const player = $('audio-player');
+    player.src = state.audioUrl;
+    player.addEventListener(
+      'loadedmetadata',
+      () => {
+        if (Number.isFinite(player.duration) && player.duration > 0) {
+          state.elapsedSec = Math.max(1, Math.round(player.duration));
+          $('input-seconds').value = state.elapsedSec;
+          $('rec-status-text').textContent = `Loaded audio (${fmtClock(state.elapsedSec)})`;
+        }
+      },
+      { once: true }
+    );
+    $('audio-player-wrap').classList.remove('hidden');
+    $('analyze-bar').classList.remove('hidden');
+    $('analysis-card').classList.add('hidden');
+    $('post-record').classList.remove('hidden');
+    $('rec-status-text').textContent = `Loaded ${file.name}`;
+    setStatus('analyze-status', '');
+    $('input-audio-file').value = '';
+    showToast('Audio file loaded — tap Transcribe');
+  });
 
   $('btn-stop').addEventListener('click', () => {
     if (!state.recording) return;
@@ -703,14 +748,18 @@
         passageText: typedPassage,
         parentCues: state.cues,
         fallbackSec: Number($('input-seconds').value) || state.elapsedSec,
+        audioDurationSec: res.durationSec || 0,
       });
       analysis.rtf = res.rtf;
       analysis.beam = res.beam;
+      analysis.audioStats = res.audioStats || null;
 
       state.analysis = analysis;
       state.extractedText = typedPassage;
-      if (analysis.estimated_reading_seconds > 0) {
+      if (analysis.estimated_reading_seconds > 0 && !analysis.coverage_warning) {
         $('input-seconds').value = analysis.estimated_reading_seconds;
+      } else if (res.durationSec > 0 && !$('input-seconds').value) {
+        $('input-seconds').value = Math.max(1, Math.round(res.durationSec));
       }
       if (analysis.notes && !$('input-audio-notes').value.trim()) {
         $('input-audio-notes').value = analysis.notes;
@@ -719,12 +768,12 @@
         $('input-audio-patterns').value = analysis.suggested_patterns.map((p) => p.pattern).join(', ');
       }
       renderAnalysisCard(analysis);
-      refreshHeaderBadge();
+      refreshTinyAsrCacheUI();
       const speedTxt = res.rtf > 0 ? ` (${(1 / res.rtf).toFixed(1)}× realtime)` : '';
       setStatus(
         'analyze-status',
         `On-device TinyASR complete${speedTxt} — zero audio left your phone. Tap any word or timestamp chip to listen.`,
-        'ok'
+        analysis.coverage_warning ? '' : 'ok'
       );
     } catch (err) {
       setStatus('analyze-status', `TinyASR error: ${err.message || err}`, 'error');
@@ -854,11 +903,24 @@ Return ONLY valid JSON (no markdown fences):
   });
 
   function renderAnalysisCard(a) {
+    const warnEl = $('analysis-warning');
+    if (warnEl) {
+      if (a.coverage_warning) {
+        warnEl.textContent = '⚠️ ' + a.coverage_warning;
+        warnEl.classList.remove('hidden');
+      } else {
+        warnEl.textContent = '';
+        warnEl.classList.add('hidden');
+      }
+    }
     const sec = Number($('input-seconds').value) || a.estimated_reading_seconds || state.elapsedSec;
     const counts = turkishStats(state.extractedText || $('input-passage').value);
     const metrics = [];
     if (a.engine === 'tinyasr') metrics.push('🔒 TinyASR offline');
     else if (a.engine === 'gemini') metrics.push('✨ Gemini BYOK');
+    if (a.audioStats && a.audioStats.avgBoostDb > 2) {
+      metrics.push(`🔊 +${a.audioStats.avgBoostDb} dB leveled`);
+    }
     if (sec > 0) metrics.push(`⏱ ${fmtClock(sec)}`);
     if (counts.words > 0) {
       metrics.push(`${counts.words} words · ${counts.syllables} syl`);

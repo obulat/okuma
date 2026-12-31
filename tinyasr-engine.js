@@ -250,19 +250,131 @@
   }
 
   /**
+   * Gentle windowed dynamic leveler for quiet child voices recorded on a table mic.
+   * Boosts speech windows well above the room noise floor toward ~-4 dBFS without
+   * amplifying silence or clipping louder nearby parent speech.
+   */
+  function normalizeChildSpeechPcm(pcm, sampleRate = 16000) {
+    const n = pcm.length;
+    if (!n) {
+      return {
+        pcm: new Float32Array(0),
+        stats: { durationSec: 0, rawPeakDb: -100, noiseFloorDb: -100, avgBoostDb: 0 },
+      };
+    }
+
+    // 1. Measure raw peak and 50 ms frame RMS distribution to estimate room noise floor
+    let rawPeak = 0;
+    for (let i = 0; i < n; i++) {
+      const a = Math.abs(pcm[i]);
+      if (a > rawPeak) rawPeak = a;
+    }
+
+    const frameLen = Math.max(1, Math.floor(sampleRate * 0.05));
+    const nFrames = Math.max(1, Math.floor(n / frameLen));
+    const frameRms = new Float32Array(nFrames);
+    for (let f = 0; f < nFrames; f++) {
+      let sum = 0;
+      const start = f * frameLen;
+      const end = Math.min(n, start + frameLen);
+      for (let i = start; i < end; i++) sum += pcm[i] * pcm[i];
+      frameRms[f] = Math.sqrt(sum / Math.max(1, end - start));
+    }
+    const sortedRms = Array.from(frameRms).sort((a, b) => a - b);
+    const noiseFloor = sortedRms[Math.floor(nFrames * 0.15)] || 0;
+    const speechThresh = Math.max(noiseFloor * 2.2, 0.0025);
+
+    // 2. Compute smooth per-1s-window target gain (capped at 14x / +23 dB)
+    const winLen = sampleRate; // 1.0 s blocks
+    const nWins = Math.max(1, Math.ceil(n / winLen));
+    const winGain = new Float32Array(nWins);
+    const TARGET_PEAK = 0.65;
+    const MAX_GAIN = 14.0;
+    let boostSum = 0;
+    let boostedWins = 0;
+
+    for (let w = 0; w < nWins; w++) {
+      const s = w * winLen;
+      const e = Math.min(n, s + winLen);
+      let pk = 0;
+      let sum = 0;
+      for (let i = s; i < e; i++) {
+        const v = pcm[i];
+        const a = Math.abs(v);
+        if (a > pk) pk = a;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / Math.max(1, e - s));
+      if (rms > speechThresh && pk > 0.003) {
+        const g = Math.max(1.0, Math.min(MAX_GAIN, TARGET_PEAK / pk));
+        winGain[w] = g;
+        boostSum += g;
+        boostedWins++;
+      } else {
+        winGain[w] = 1.0;
+      }
+    }
+
+    // 3. Apply linearly interpolated gain across window centers + soft limiter above 0.95
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const pos = i / winLen - 0.5;
+      const w0 = Math.max(0, Math.min(nWins - 1, Math.floor(pos)));
+      const w1 = Math.max(0, Math.min(nWins - 1, w0 + 1));
+      const frac = Math.max(0, Math.min(1, pos - w0));
+      const g = winGain[w0] + (winGain[w1] - winGain[w0]) * frac;
+      let y = pcm[i] * g;
+      if (y > 0.95 || y < -0.95) y = Math.tanh(y);
+      out[i] = y;
+    }
+
+    const toDb = (x) => (x > 1e-6 ? Math.round(20 * Math.log10(x)) : -100);
+    const avgGain = boostedWins > 0 ? boostSum / boostedWins : 1.0;
+    return {
+      pcm: out,
+      stats: {
+        durationSec: n / sampleRate,
+        rawPeakDb: toDb(rawPeak),
+        noiseFloorDb: toDb(noiseFloor),
+        avgBoostDb: Math.round(20 * Math.log10(avgGain)),
+      },
+    };
+  }
+
+  /**
    * Deterministic Turkish reading analysis from TinyASR timestamped words + optional printed passage.
    * Returns an object matching the PWA's renderAnalysisCard() & progress.py schema.
    */
-  function analyzeTurkishTranscript({ words, passageText = '', parentCues = null, fallbackSec = 0 } = {}) {
+  function analyzeTurkishTranscript({
+    words,
+    passageText = '',
+    parentCues = null,
+    fallbackSec = 0,
+    audioDurationSec = 0,
+  } = {}) {
     const hyp = normalizeAsrWords(words);
     const ref = tokenizePassage(passageText);
 
     const hasWords = hyp.length > 0;
     const speechStart = hasWords ? hyp[0].start : 0;
     const speechEnd = hasWords ? hyp[hyp.length - 1].end : 0;
-    const speechSpanSec = hasWords
+    const rawSpanSec = hasWords
       ? Math.max(1, Math.round(hyp.length >= 2 ? speechEnd - speechStart : speechEnd))
-      : Math.max(1, Math.round(fallbackSec || 0));
+      : 0;
+
+    // Detect if TinyASR / Silero VAD missed a large part of the recording
+    const totalDur = Math.max(Number(audioDurationSec) || 0, Number(fallbackSec) || 0);
+    let coverageWarning = '';
+    if (!hasWords && totalDur >= 2) {
+      coverageWarning = `TinyASR detected 0 words in ${fmtClock(totalDur)} of audio. The voice may have been too quiet or filtered by the mic.`;
+    } else if (hasWords && totalDur >= 20 && (speechStart >= 12 || rawSpanSec < totalDur * 0.4)) {
+      coverageWarning = `TinyASR only captured ${hyp.length} word${hyp.length === 1 ? '' : 's'} between ${fmtClock(speechStart)} and ${fmtClock(speechEnd)} (out of ${fmtClock(totalDur)} recorded). Earlier or quieter words may have been missed by VAD.`;
+    }
+
+    const speechSpanSec =
+      hasWords && !coverageWarning
+        ? rawSpanSec
+        : Math.max(1, Math.round(totalDur || rawSpanSec || 1));
 
     // 1. Inter-word pause & stretched-word detection
     const gaps = [];
@@ -403,6 +515,8 @@
       aligned_view: alignedView,
       speech_start: speechStart,
       speech_end: speechEnd,
+      audio_duration_sec: totalDur,
+      coverage_warning: coverageWarning,
       estimated_reading_seconds: speechSpanSec,
       title_read: 'unknown',
       hesitations,
@@ -423,6 +537,7 @@
       tokenizePassage,
       normalizeAsrWords,
       alignTokens,
+      normalizeChildSpeechPcm,
       analyzeTurkishTranscript,
       suggestPatternsFromWords,
       MODEL_FILES,
@@ -652,14 +767,20 @@
     return rendered.getChannelData(0).slice();
   }
 
-  async function transcribeBlob(blob, { onStatus, basePath = './tinyasr/' } = {}) {
+  async function transcribeBlob(blob, { onStatus, basePath = './tinyasr/', normalize = true, beam = 1 } = {}) {
     await ensureReady(onStatus, basePath);
     if (onStatus) {
-      onStatus({ phase: 'decoding', text: 'Decoding audio to 16 kHz…', pct: 0.1 });
+      onStatus({ phase: 'decoding', text: 'Decoding & leveling audio to 16 kHz…', pct: 0.1 });
     }
-    const pcm = await decodeBlobTo16kMono(blob);
+    const rawPcm = await decodeBlobTo16kMono(blob);
+    const normRes = normalize
+      ? normalizeChildSpeechPcm(rawPcm, 16000)
+      : { pcm: rawPcm, stats: { durationSec: rawPcm.length / 16000, rawPeakDb: 0, noiseFloorDb: -100, avgBoostDb: 0 } };
+    const pcm = normRes.pcm;
+
     if (onStatus) {
-      onStatus({ phase: 'transcribing', text: 'Transcribing Turkish on-device (TinyASR)…', pct: 0.15 });
+      const boostNote = normRes.stats.avgBoostDb > 2 ? ` (+${normRes.stats.avgBoostDb} dB child-voice boost)` : '';
+      onStatus({ phase: 'transcribing', text: `Transcribing Turkish on-device${boostNote}…`, pct: 0.15 });
     }
     return new Promise((resolve, reject) => {
       worker.onerror = (ev) => reject(new Error(ev.message || 'TinyASR worker crashed'));
@@ -674,12 +795,12 @@
             });
           }
         } else if (m.type === 'done') {
-          resolve(m);
+          resolve({ ...m, audioStats: normRes.stats });
         } else if (m.type === 'error') {
           reject(new Error(m.text));
         }
       };
-      worker.postMessage({ type: 'transcribe', pcm, lang: 'tr', beam: 0 }, [pcm.buffer]);
+      worker.postMessage({ type: 'transcribe', pcm, lang: 'tr', beam }, [pcm.buffer]);
     });
   }
 
@@ -688,6 +809,7 @@
     clearModelCache,
     ensureReady,
     transcribeBlob,
+    normalizeChildSpeechPcm,
     analyzeTurkishTranscript,
     normalizeTrLower,
     normalizeTrCompare,

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'okuma-gunlugu-v2';
+const CACHE_NAME = 'okuma-gunlugu-v3';
 const PRESERVED_CACHES = new Set([CACHE_NAME, 'tinyasr-models-v1']);
 
 const APP_SHELL = [

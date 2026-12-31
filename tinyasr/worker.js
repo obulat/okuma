@@ -138,7 +138,8 @@ onmessage = (ev) => {
       }
       const pcm = msg.pcm instanceof Float32Array ? msg.pcm : new Float32Array(msg.pcm);
       const lang = msg.lang || 'tr';
-      const reqBeam = typeof msg.beam === 'number' ? msg.beam : 0; // 0 => library default beam=4
+      // Default beam=1 (greedy), matching dkaraush/tinyasr official web demo and avoiding beam=4 dropped-chunk edge cases
+      const reqBeam = typeof msg.beam === 'number' ? msg.beam : 1;
       const totalSec = pcm.length / 16000;
       const t0 = performance.now();
 
@@ -147,12 +148,13 @@ onmessage = (ev) => {
       });
       let usedBeam = reqBeam === 0 ? 4 : reqBeam;
 
-      // Defensive fallback: if full-context beam=4 yields empty text on audible speech, retry greedy (beam=1)
-      if (res.words.length === 0 && reqBeam !== 1 && hasAudibleSpeech(pcm)) {
-        res = runFilePass(pcm, lang, 1, (done) => {
+      // Defensive fallback: if primary pass yields 0 words on audible speech, try alternate decoder mode
+      if (res.words.length === 0 && hasAudibleSpeech(pcm)) {
+        const altBeam = reqBeam === 1 ? 0 : 1;
+        res = runFilePass(pcm, lang, altBeam, (done) => {
           postMessage({ type: 'progress', done });
         });
-        usedBeam = 1;
+        usedBeam = altBeam === 0 ? 4 : altBeam;
       }
 
       const elapsedSec = (performance.now() - t0) / 1000;
